@@ -33,3 +33,4 @@ jobs:
           cpanfile: "cpanfile"
           sudo: false
       - run: perl -Mstrict -Mdiagnostics -cw privacyidea_radius.pm
+      - run: perl t/request_headers.t

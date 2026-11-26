@@ -135,6 +135,20 @@ Access-Type 'scope1', this would look like:
   URL = http://192.168.56.1:5001/validate/check
   REALM = mydefault
 
+=head2 Forwarding request attributes
+
+The optional RequestHeaders section maps outgoing HTTP header names to
+attributes of the current RADIUS request:
+
+  [RequestHeaders]
+  X-Application = NAS-Identifier
+  X-RADIUS-Called-Station-Id = Called-Station-Id
+
+Only configured, present, single-valued printable ASCII attributes are forwarded.
+Invalid names, reserved headers and unsafe values are ignored. See README.rst
+for the PUSH template example and config/rlm_perl-push-headers.ini for a full
+configuration. Mapping sections continue to apply to RADIUS replies only.
+
 =head1 AUTHOR
 
 Cornelius Koelbel (cornelius.koelbel@lsexperts.de)
@@ -259,6 +273,29 @@ foreach my $file (@CONFIG_FILES) {
         $Config->{SSL_CA_PATH} = $cfg_file->val("Default", "SSL_CA_PATH");
         $Config->{TIMEOUT} = $cfg_file->val("Default", "TIMEOUT", 10);
         $Config->{CLIENTATTRIBUTE} = $cfg_file->val("Default", "CLIENTATTRIBUTE");
+    }
+}
+
+sub add_request_headers {
+    my ($ua, $config, $request) = @_;
+    return unless $config;
+
+    foreach my $name (sort $config->Parameters("RequestHeaders")) {
+        my $field = $name;
+        $field =~ tr/_/-/;
+        if ($name !~ /\A[!#\$%&'*+.^_`|~0-9A-Za-z-]+\z/ ||
+            $field =~ /\A(?:authorization|connection|content-length|content-type|cookie|host|proxy-authorization|transfer-encoding|user-agent)\z/i) {
+            &radiusd::radlog(Error, "Ignoring invalid or reserved HTTP header name in RequestHeaders.");
+            next;
+        }
+        my $attribute = $config->val("RequestHeaders", $name);
+        next unless defined($attribute) && exists($request->{$attribute});
+        my $value = $request->{$attribute};
+        if (!defined($value) || ref($value) || $value =~ /[^\x20-\x7e]/) {
+            &radiusd::radlog(Error, "Ignoring RequestHeaders mapping '$name': expected a printable ASCII scalar.");
+            next;
+        }
+        $ua->default_header($name => $value);
     }
 }
 
@@ -543,6 +580,7 @@ sub authenticate {
     &radiusd::radlog( Info, "Request timeout: $timeout " );
     # Set the user-agent to be fetched in privacyIDEA Client Application Type
     $ua->agent("FreeRADIUS");
+    add_request_headers($ua, $cfg_file, \%RAD_REQUEST);
     if ($check_ssl == false) {
         try {
             # This is only availble with LWP version 6
